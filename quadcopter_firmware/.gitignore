@@ -1,0 +1,9 @@
+build/
+cmake-build-*/
+*.elf
+*.bin
+*.hex
+*.map
+.idea/
+.DS_Store
+CMakePresets.json
