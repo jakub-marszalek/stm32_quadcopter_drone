@@ -24,6 +24,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "imu.h"
 
 /* USER CODE END Includes */
 
@@ -56,7 +57,20 @@ void SystemClock_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+volatile imu_status_t status;
+volatile uint32_t imu_data_ready_counter = 0;
 
+uint32_t start_tick;
+uint8_t count_flag = 0;
+
+void HAL_GPIO_EXTI_Callback(const uint16_t GPIO_Pin)
+{
+    if (GPIO_Pin == IMU_EXTI_Pin) {
+        if (count_flag == 1) {
+            imu_data_ready_counter++;
+        }
+    }
+}
 /* USER CODE END 0 */
 
 /**
@@ -92,6 +106,18 @@ int main(void)
   MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
 
+    HAL_Delay(50);
+    status = imu_init();
+    if (status == IMU_OK) {
+        HAL_GPIO_WritePin(LED_BLUE_GPIO_Port, LED_BLUE_Pin, GPIO_PIN_RESET);
+        HAL_Delay(1000);
+        HAL_GPIO_WritePin(LED_BLUE_GPIO_Port, LED_BLUE_Pin, GPIO_PIN_SET);
+    }
+
+    HAL_Delay(1000);
+    start_tick = HAL_GetTick();
+    count_flag = 1;
+
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -100,6 +126,22 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+        if (HAL_GetTick() - start_tick > 1000) {
+            count_flag = 0;
+        }
+
+        if (status != IMU_OK) {
+            HAL_GPIO_WritePin(LED_BLUE_GPIO_Port, LED_BLUE_Pin, GPIO_PIN_SET);
+
+            for (int i = 0; i < (int)status; i++) {
+                HAL_GPIO_WritePin(LED_BLUE_GPIO_Port, LED_BLUE_Pin, GPIO_PIN_RESET);
+                HAL_Delay(150);
+                HAL_GPIO_WritePin(LED_BLUE_GPIO_Port, LED_BLUE_Pin, GPIO_PIN_SET);
+                HAL_Delay(150);
+            }
+        }
+        HAL_Delay(1000);
+
     }
   /* USER CODE END 3 */
 }

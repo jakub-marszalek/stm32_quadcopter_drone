@@ -1183,7 +1183,7 @@ HAL_StatusTypeDef HAL_SPI_TransmitReceive(SPI_HandleTypeDef *hspi, const uint8_t
     hspi->State = HAL_SPI_STATE_BUSY_TX_RX;
   }
 
-  /* Set the transaction information */
+  /* Set the transactio n information */
   hspi->ErrorCode   = HAL_SPI_ERROR_NONE;
   hspi->pRxBuffPtr  = (uint8_t *)pRxData;
   hspi->RxXferCount = Size;
