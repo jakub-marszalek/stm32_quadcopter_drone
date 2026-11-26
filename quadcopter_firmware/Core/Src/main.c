@@ -60,17 +60,52 @@ void SystemClock_Config(void);
 volatile imu_status_t status;
 volatile uint32_t imu_data_ready_counter = 0;
 
+volatile imu_raw_data_t debug_raw_data;
+volatile imu_logs_t debug_logs;
+volatile uint32_t debug_new_samples;
+
+static volatile int16_t gx;
+static volatile int16_t gy;
+static volatile int16_t gz;
+static volatile int16_t ax;
+static volatile int16_t ay;
+static volatile int16_t az;
+
+static imu_logs_t logs;
+static uint32_t drdy_counter      = 0;
+static uint32_t overrun_counter   = 0;
+static uint32_t dma_cplt_counter  = 0;
+static uint32_t dma_error_counter = 0;
+
 uint32_t start_tick;
 uint8_t count_flag = 0;
 
+/* IRQHandler Callbacks ------------------------------------------------------*/
 void HAL_GPIO_EXTI_Callback(const uint16_t GPIO_Pin)
 {
+    /* INT2 data ready interrupt */
     if (GPIO_Pin == IMU_EXTI_Pin) {
-        if (count_flag == 1) {
-            imu_data_ready_counter++;
-        }
+        imu_drdy_irq();
     }
 }
+
+void HAL_SPI_TxRxCpltCallback(const SPI_HandleTypeDef *hspi)
+{
+    /* SPI1 DMA transfer complete interrupt */
+    if (hspi->Instance == SPI1) {
+        imu_dma_cplt_irq();
+    }
+}
+
+void HAL_SPI_ErrorCallback(const SPI_HandleTypeDef *hspi)
+{
+    /* SPI1 error interrupt */
+    if (hspi->Instance == SPI1) {
+        // todo: handle spi transfer error
+        // todo: imu_dma_err_irq();
+    }
+}
+
 /* USER CODE END 0 */
 
 /**
@@ -114,9 +149,8 @@ int main(void)
         HAL_GPIO_WritePin(LED_BLUE_GPIO_Port, LED_BLUE_Pin, GPIO_PIN_SET);
     }
 
-    HAL_Delay(1000);
+    status = imu_start();
     start_tick = HAL_GetTick();
-    count_flag = 1;
 
   /* USER CODE END 2 */
 
@@ -126,8 +160,27 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-        if (HAL_GetTick() - start_tick > 1000) {
-            count_flag = 0;
+        imu_raw_data_t tmp_raw;
+        if (imu_get_raw_data(&tmp_raw)) {
+            debug_raw_data = tmp_raw;
+            debug_new_samples++;
+        }
+        imu_get_logs(&logs);
+
+        if (HAL_GetTick() - start_tick > 500) {
+            gx = tmp_raw.gyro[0];
+            gy = tmp_raw.gyro[1];
+            gz = tmp_raw.gyro[2];
+            ax = tmp_raw.accel[0];
+            ay = tmp_raw.accel[1];
+            az = tmp_raw.accel[2];
+
+            drdy_counter = logs.drdy_count;
+            overrun_counter = logs.overrun_count;
+            dma_cplt_counter = logs.dma_cplt_count;
+            dma_error_counter = logs.dma_error_count;
+
+            start_tick = HAL_GetTick();
         }
 
         if (status != IMU_OK) {
@@ -140,8 +193,6 @@ int main(void)
                 HAL_Delay(150);
             }
         }
-        HAL_Delay(1000);
-
     }
   /* USER CODE END 3 */
 }

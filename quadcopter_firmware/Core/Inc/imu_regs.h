@@ -1,7 +1,13 @@
-// todo: Copyright
-
 /**
-  * LSM6DSV16X sensor register map and bit definitions
+  * @file   imu_regs.h
+  * @brief  This file contains the LSM6DSV16X sensor register map and bit definitions.
+  *
+  * Copyright (c) 2026 Jakub Marszałek
+  *
+  * SPDX-License-Identifier: MIT
+  *
+  * This software is provided "as is", without warranty of any kind.
+  * See the LICENSE file for details.
   */
 
 /* Define to prevent recursive inclusion -------------------------------------*/
@@ -164,5 +170,9 @@
 
 /* CTRL STATUS (1Ah) --------------------------*/
 #define IMU_CTRL_STATUS (0x1Au)
+
+/* First data block register (0x22h) ----------*/
+#define IMU_DATA_FIRST_REG  (0x22u) /* Data block starts with: OUTX_L_G (22h) */
+#define IMU_DATA_BUFFER_LEN (13u)
 
 #endif //IMU_REGS_H

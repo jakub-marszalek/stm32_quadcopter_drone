@@ -1,10 +1,21 @@
-// Copyright
+/**
+  * @file   imu.c
+  * @brief  This file contains the LSM6DSV16X IMU sensor driver.
+  *
+  * Copyright (c) 2026 Jakub Marszałek
+  *
+  * SPDX-License-Identifier: MIT
+  *
+  * This software is provided "as is", without warranty of any kind.
+  * See the LICENSE file for details.
+  */
 
 /* Includes ------------------------------------------------------------------*/
 #include "imu.h"
 #include "imu_regs.h"
 #include "spi.h"
 #include "main.h"
+#include <string.h>
 
 /* Defines -------------------------------------------------------------------*/
 #define RW_TIMEOUT_MS       (10)
@@ -19,6 +30,44 @@
 #define IMU_CFG_ACCEL_SENS    (IMU_FS_XL_16_G_SENS)
 #define IMU_CFG_ACCEL_ODR     (IMU_ODR_XL_1920_HZ)
 #define IMU_CFG_ACCEL_OP_MODE (IMU_OP_MODE_XL_HIGH_PERFORMANCE)
+
+/* RX buffers configuration */
+#define IMU_SPI_RX_BUF_COUNT (2u)
+#define IMU_SPI_RX_NO_BUFFER (0xFFu)  /* Index when no buffer is selected */
+
+/* Private typedef -----------------------------------------------------------*/
+/**
+  * @brief  IMU DMA transfer states.
+  */
+typedef enum {
+    IMU_DMA_STOPPED = 0,
+    IMU_DMA_WAITING,
+    IMU_DMA_BUSY
+} imu_dma_state_t;
+
+/**
+  * @brief  IMU DMA rx buffer states.
+  */
+typedef enum {
+    IMU_BUFFER_FREE = 0,  /* buffer is free to write by DMA  */
+    IMU_BUFFER_DMA,       /* DMA transfer is running         */
+    IMU_BUFFER_READY,     /* buffer is ready to read by CPU  */
+    IMU_BUFFER_CPU        /* CPU is reading from buffer      */
+} imu_buffer_state_t;
+
+/* Private variables ---------------------------------------------------------*/
+/* SPI data TX and RX buffers */
+static const uint8_t imu_spi_tx[IMU_DATA_BUFFER_LEN] = {(uint8_t)(IMU_READ_BIT | IMU_DATA_FIRST_REG)};
+static uint8_t imu_spi_rx[IMU_SPI_RX_BUF_COUNT][IMU_DATA_BUFFER_LEN];
+volatile static imu_buffer_state_t imu_buffer_states[IMU_SPI_RX_BUF_COUNT];
+volatile static uint8_t imu_dma_buffer_idx = IMU_SPI_RX_NO_BUFFER;
+
+/* Interrupts handling */
+static volatile imu_dma_state_t imu_dma_state = IMU_DMA_STOPPED;
+static volatile uint32_t imu_drdy_count       = 0;
+static volatile uint32_t imu_overrun_count    = 0;
+static volatile uint32_t imu_dma_cplt_count   = 0;
+static volatile uint32_t imu_dma_error_count  = 0;
 
 /* Private functions ---------------------------------------------------------*/
 /**
@@ -155,8 +204,8 @@ static imu_status_t imu_reg_update_check(const uint8_t reg, const uint8_t mask, 
   * @brief   Waits until all bits from the mask are cleared.
   *
   * @param   reg      Register address
-  * @param   mask     Bitmask selecting which bits should be cleared.
-  * @param   timeout  Timeout interval in ms.
+  * @param   mask     Bitmask selecting which bits should be cleared
+  * @param   timeout  Timeout interval in ms
   *
   * @retval  IMU_OK           Selected bits cleared.
   * @retval  IMU_ERR_SPI      SPI transfer failure.
@@ -175,7 +224,7 @@ static imu_status_t imu_wait_for_bits_to_clear(const uint8_t reg, const uint8_t 
             return IMU_ERR_SPI;
         }
 
-        if ((value & mask) == 0U) {
+        if ((value & mask) == 0u) {
             return IMU_OK;
         }
     } while (HAL_GetTick() - start_tick < timeout);
@@ -183,9 +232,39 @@ static imu_status_t imu_wait_for_bits_to_clear(const uint8_t reg, const uint8_t 
     return IMU_ERR_TIMEOUT;
 }
 
+/**
+  * @brief   Gets an index of buffer that is free to write by DMA.
+  *
+  * @return  uint8_t  Index of a free buffer
+  */
+static uint8_t imu_get_free_buffer_idx(void)
+{
+    for (uint8_t i = 0u; i < IMU_SPI_RX_BUF_COUNT; i++) {
+        if (imu_buffer_states[i] == IMU_BUFFER_FREE) {
+            return i;
+        }
+    }
+    return IMU_SPI_RX_NO_BUFFER;
+}
+
+/**
+  * @brief   Combines two raw bytes into a signed 16-bit integer.
+  *
+  * @param   raw_l  Low byte of the 16-bit value
+  * @param   raw_h  High byte of the 16-bit value
+  *
+  * @return  int16_t  Combined signed 16-bit integer
+  */
+static inline int16_t raw_to_int16(const uint8_t raw_l, const uint8_t raw_h)
+{
+    return (int16_t)(((uint16_t)raw_h << 8u) | (uint16_t)raw_l);
+}
+
 /* Public functions ----------------------------------------------------------*/
 imu_status_t imu_init(void)
 {
+    imu_dma_state = IMU_DMA_STOPPED;
+
     /* read WHO_AM_I register */
     uint8_t whoami;
     HAL_StatusTypeDef ret = imu_reg_read(IMU_WHO_AM_I, &whoami);
@@ -252,19 +331,154 @@ imu_status_t imu_init(void)
 
     // TODO: Set digital filters - in future
 
+    return IMU_OK;
+}
+
+imu_status_t imu_start(void)
+{
+    /* prevent from starting interrupts twice */
+    if (imu_dma_state != IMU_DMA_STOPPED) {
+        return IMU_ERR_DMA_STATE;
+    }
+
+    imu_dma_state     = IMU_DMA_WAITING;
+    imu_drdy_count    = 0;
+    imu_overrun_count = 0;
+    // todo: add another counters if necessary - do not forget about it
+
+    /* set acc ODR and operating mode */
+    const uint8_t ctrl_1_conf_value = IMU_CFG_ACCEL_ODR | IMU_CFG_ACCEL_OP_MODE;
+    imu_status_t status = imu_reg_update_check(IMU_CTRL_1, IMU_ALL_BITS_MSK, ctrl_1_conf_value);
+    if (status != IMU_OK) {
+        imu_dma_state = IMU_DMA_STOPPED;
+        return status;
+    }
+
     /* set gyro ODR and operating mode */
     const uint8_t ctrl_2_conf_value = IMU_CFG_GYRO_ODR | IMU_CFG_GYRO_OP_MODE;
     status = imu_reg_update_check(IMU_CTRL_2, IMU_ALL_BITS_MSK, ctrl_2_conf_value);
     if (status != IMU_OK) {
-        return status;
-    }
-
-    /* set acc ODR and operating mode */
-    const uint8_t ctrl_1_conf_value = IMU_CFG_ACCEL_ODR | IMU_CFG_ACCEL_OP_MODE;
-    status = imu_reg_update_check(IMU_CTRL_1, IMU_ALL_BITS_MSK, ctrl_1_conf_value);
-    if (status != IMU_OK) {
+        imu_dma_state = IMU_DMA_STOPPED;
         return status;
     }
 
     return IMU_OK;
+}
+
+void imu_drdy_irq(void)
+{
+    /* sensor interrupt is not enabled */
+    if (imu_dma_state == IMU_DMA_STOPPED) {
+        return;
+    }
+    imu_drdy_count++;
+
+    /* data transfer is already running */
+    if (imu_dma_state == IMU_DMA_BUSY) {
+        imu_overrun_count++;
+        return;
+    }
+
+    /* select a free buffer */
+    imu_dma_buffer_idx = imu_get_free_buffer_idx();
+    if (imu_dma_buffer_idx == IMU_SPI_RX_NO_BUFFER) {
+        imu_overrun_count++;
+        return;
+    }
+
+    /* reserve buffer for DMA */
+    imu_dma_state = IMU_DMA_BUSY;
+    imu_buffer_states[imu_dma_buffer_idx] = IMU_BUFFER_DMA;
+
+    /* start data transfer over DMA */
+    set_cs_low();
+    const HAL_StatusTypeDef status = HAL_SPI_TransmitReceive_DMA(
+        &hspi1,
+        imu_spi_tx,
+        imu_spi_rx[imu_dma_buffer_idx],
+        IMU_DATA_BUFFER_LEN
+    );
+    if (status != HAL_OK) {
+        set_cs_high();
+
+        /* release buffer and */
+        imu_buffer_states[imu_dma_buffer_idx] = IMU_BUFFER_FREE;
+        imu_dma_buffer_idx = IMU_SPI_RX_NO_BUFFER;
+        imu_dma_state = IMU_DMA_WAITING;
+
+        imu_dma_error_count++;
+    }
+}
+
+void imu_dma_cplt_irq(void)
+{
+    set_cs_high();
+    imu_dma_cplt_count++;
+
+    const uint8_t idx = imu_dma_buffer_idx;
+
+    /* chosen buffer is currently in DMA mode and its index is valid */
+    if (idx < IMU_SPI_RX_BUF_COUNT && imu_buffer_states[idx] == IMU_BUFFER_DMA) {
+        for (uint8_t i = 0u; i < IMU_SPI_RX_BUF_COUNT; i++) {
+            if (imu_buffer_states[i] == IMU_BUFFER_READY) {
+                imu_buffer_states[i] = IMU_BUFFER_FREE;
+            }
+        }
+        imu_buffer_states[imu_dma_buffer_idx] = IMU_BUFFER_READY;
+    } else {
+        imu_dma_error_count++;
+    }
+
+    imu_dma_state = IMU_DMA_WAITING;
+}
+
+bool imu_get_raw_data(imu_raw_data_t *raw_data)
+{
+    if (raw_data == NULL) {
+        return false;
+    }
+
+    uint8_t raw[IMU_DATA_BUFFER_LEN];
+    bool new_data_found = false;
+
+    /* disable interrupts */
+    const uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+
+    for (uint8_t i = 0u; i < IMU_SPI_RX_BUF_COUNT; i++) {
+        if (imu_buffer_states[i] == IMU_BUFFER_READY) {
+            memcpy(raw, imu_spi_rx[i], IMU_DATA_BUFFER_LEN);
+            imu_buffer_states[i] = IMU_BUFFER_FREE;
+            new_data_found = true;
+            break;
+        }
+    }
+
+    /* re-enable interrupts */
+    __set_PRIMASK(primask); // TODO: add timestamps and sequence numbers
+
+    if (!new_data_found) {
+        return false;
+    }
+
+    /* parse data - skip byte 0 */
+    raw_data->gyro[0]  = raw_to_int16(raw[1], raw[2]);
+    raw_data->gyro[1]  = raw_to_int16(raw[3], raw[4]);
+    raw_data->gyro[2]  = raw_to_int16(raw[5], raw[6]);
+    raw_data->accel[0] = raw_to_int16(raw[7], raw[8]);
+    raw_data->accel[1] = raw_to_int16(raw[9], raw[10]);
+    raw_data->accel[2] = raw_to_int16(raw[11], raw[12]);
+
+    return new_data_found;
+}
+
+void imu_get_logs(imu_logs_t *logs)
+{
+    if (NULL == logs) {
+        return;
+    }
+    logs->drdy_count      = imu_drdy_count;
+    logs->overrun_count   = imu_overrun_count;
+    logs->dma_cplt_count  = imu_dma_cplt_count;
+    logs->dma_error_count = imu_dma_error_count;
 }
