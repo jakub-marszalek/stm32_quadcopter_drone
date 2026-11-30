@@ -33,7 +33,11 @@
 
 /* RX buffers configuration */
 #define IMU_SPI_RX_BUF_COUNT (2u)
-#define IMU_SPI_RX_NO_BUFFER (0xFFu)  /* Index when no buffer is selected */
+#define IMU_SPI_RX_NO_BUFFER (0xFFu)    /* Index when no buffer is selected */
+
+/* Data samples dt constants */
+#define IMU_DATA_DT_MIN_S (0.0f)        /* dt cannot be less than 0 [s]            */
+#define IMU_DATA_DT_MAX_S (0.005f)      /* dt cannot be larger than this value [s] */
 
 /* Private typedef -----------------------------------------------------------*/
 /**
@@ -59,8 +63,11 @@ typedef enum {
 /* SPI data TX and RX buffers */
 static const uint8_t imu_spi_tx[IMU_DATA_BUFFER_LEN] = {(uint8_t)(IMU_READ_BIT | IMU_DATA_FIRST_REG)};
 static uint8_t imu_spi_rx[IMU_SPI_RX_BUF_COUNT][IMU_DATA_BUFFER_LEN];
-volatile static imu_buffer_state_t imu_buffer_states[IMU_SPI_RX_BUF_COUNT];
-volatile static uint8_t imu_dma_buffer_idx = IMU_SPI_RX_NO_BUFFER;
+
+static volatile imu_buffer_state_t imu_buffer_states[IMU_SPI_RX_BUF_COUNT];
+static volatile uint8_t imu_dma_buffer_idx = IMU_SPI_RX_NO_BUFFER;
+static volatile uint32_t imu_spi_seq_nums[IMU_SPI_RX_BUF_COUNT];    /* Current sample sequence number       */
+static volatile uint32_t imu_spi_timestamps[IMU_SPI_RX_BUF_COUNT];  /* Current sample timestamp DWT->CYCCNT */
 
 /* Interrupts handling */
 static volatile imu_dma_state_t imu_dma_state = IMU_DMA_STOPPED;
@@ -68,6 +75,11 @@ static volatile uint32_t imu_drdy_count       = 0;
 static volatile uint32_t imu_overrun_count    = 0;
 static volatile uint32_t imu_dma_cplt_count   = 0;
 static volatile uint32_t imu_dma_error_count  = 0;
+static volatile uint32_t imu_dma_last_error   = 0;
+
+/* Data frames handling */
+static uint32_t prev_timestamp;     /* Previous data sample timestamp       */
+static bool have_previous;          /* There was a previous data sample     */
 
 /* Private functions ---------------------------------------------------------*/
 /**
@@ -341,10 +353,18 @@ imu_status_t imu_start(void)
         return IMU_ERR_DMA_STATE;
     }
 
-    imu_dma_state     = IMU_DMA_WAITING;
-    imu_drdy_count    = 0;
-    imu_overrun_count = 0;
-    // todo: add another counters if necessary - do not forget about it
+    /* reset all counters */
+    imu_dma_state        = IMU_DMA_WAITING;
+    imu_drdy_count       = 0u;
+    imu_dma_cplt_count   = 0u;
+    imu_overrun_count    = 0u;
+    imu_dma_error_count  = 0u;
+
+    /* reset sequence numbers and timestamps */
+    imu_spi_seq_nums[0]   = 0u;
+    imu_spi_seq_nums[1]   = 0u;
+    imu_spi_timestamps[0] = 0u;
+    imu_spi_timestamps[1] = 0u;
 
     /* set acc ODR and operating mode */
     const uint8_t ctrl_1_conf_value = IMU_CFG_ACCEL_ODR | IMU_CFG_ACCEL_OP_MODE;
@@ -367,6 +387,8 @@ imu_status_t imu_start(void)
 
 void imu_drdy_irq(void)
 {
+    const uint32_t now = DWT->CYCCNT;
+
     /* sensor interrupt is not enabled */
     if (imu_dma_state == IMU_DMA_STOPPED) {
         return;
@@ -389,6 +411,10 @@ void imu_drdy_irq(void)
     /* reserve buffer for DMA */
     imu_dma_state = IMU_DMA_BUSY;
     imu_buffer_states[imu_dma_buffer_idx] = IMU_BUFFER_DMA;
+
+    /* save the interrupt timestamp and sequence number */
+    imu_spi_seq_nums[imu_dma_buffer_idx]   = imu_drdy_count;
+    imu_spi_timestamps[imu_dma_buffer_idx] = now;
 
     /* start data transfer over DMA */
     set_cs_low();
@@ -432,6 +458,24 @@ void imu_dma_cplt_irq(void)
     imu_dma_state = IMU_DMA_WAITING;
 }
 
+void imu_dma_error_irq(const uint32_t error_code)
+{
+    set_cs_high();
+    const uint8_t idx = imu_dma_buffer_idx;
+
+    if (idx < IMU_SPI_RX_BUF_COUNT && imu_buffer_states[idx] == IMU_BUFFER_DMA) {
+        imu_buffer_states[idx] = IMU_BUFFER_FREE;
+    }
+    imu_dma_buffer_idx = IMU_SPI_RX_NO_BUFFER;
+
+    imu_dma_error_count++;
+    imu_dma_last_error = error_code;
+
+    if (imu_dma_state == IMU_DMA_BUSY) {
+        imu_dma_state = IMU_DMA_WAITING;
+    }
+}
+
 bool imu_get_raw_data(imu_raw_data_t *raw_data)
 {
     if (raw_data == NULL) {
@@ -439,6 +483,8 @@ bool imu_get_raw_data(imu_raw_data_t *raw_data)
     }
 
     uint8_t raw[IMU_DATA_BUFFER_LEN];
+    uint32_t seq        = 0u;
+    uint32_t timestamp  = 0u;
     bool new_data_found = false;
 
     /* disable interrupts */
@@ -448,6 +494,8 @@ bool imu_get_raw_data(imu_raw_data_t *raw_data)
     for (uint8_t i = 0u; i < IMU_SPI_RX_BUF_COUNT; i++) {
         if (imu_buffer_states[i] == IMU_BUFFER_READY) {
             memcpy(raw, imu_spi_rx[i], IMU_DATA_BUFFER_LEN);
+            seq = imu_spi_seq_nums[i];
+            timestamp = imu_spi_timestamps[i];
             imu_buffer_states[i] = IMU_BUFFER_FREE;
             new_data_found = true;
             break;
@@ -455,7 +503,7 @@ bool imu_get_raw_data(imu_raw_data_t *raw_data)
     }
 
     /* re-enable interrupts */
-    __set_PRIMASK(primask); // TODO: add timestamps and sequence numbers
+    __set_PRIMASK(primask);
 
     if (!new_data_found) {
         return false;
@@ -469,7 +517,39 @@ bool imu_get_raw_data(imu_raw_data_t *raw_data)
     raw_data->accel[1] = raw_to_int16(raw[9], raw[10]);
     raw_data->accel[2] = raw_to_int16(raw[11], raw[12]);
 
+    /* save sequence number and timestamp */
+    raw_data->seq_number = seq;
+    raw_data->timestamp  = timestamp;
+
     return new_data_found;
+}
+
+bool imu_get_data(const imu_raw_data_t *raw_data, imu_data_t *data)
+{
+    if (NULL == raw_data || NULL == data) {
+        return false;
+    }
+
+    data->seq_number = raw_data->seq_number;
+
+    if (have_previous) {
+        const float dt = (float)(raw_data->timestamp - prev_timestamp) / (float)SystemCoreClock;
+        data->dt = dt;
+        data->dt_valid = dt > IMU_DATA_DT_MIN_S && dt < IMU_DATA_DT_MAX_S;
+    } else {
+        data->dt = 0.0f;
+        data->dt_valid = false;
+    }
+
+    prev_timestamp = raw_data->timestamp;
+    have_previous  = true;
+
+    for (uint8_t i = 0u; i < 3u; i++) {
+        data->gyro_dps[i] = (float)raw_data->gyro[i]  * IMU_CFG_GYRO_SENS  / 1000.0f;
+        data->accel_g[i]  = (float)raw_data->accel[i] * IMU_CFG_ACCEL_SENS / 1000.0f;
+    }
+
+    return true;
 }
 
 void imu_get_logs(imu_logs_t *logs)
@@ -481,4 +561,5 @@ void imu_get_logs(imu_logs_t *logs)
     logs->overrun_count   = imu_overrun_count;
     logs->dma_cplt_count  = imu_dma_cplt_count;
     logs->dma_error_count = imu_dma_error_count;
+    logs->dma_last_error  = imu_dma_last_error;
 }

@@ -35,7 +35,6 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -57,38 +56,33 @@ void SystemClock_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-volatile imu_status_t status;
-volatile uint32_t imu_data_ready_counter = 0;
+/**
+  * @brief  Configures the DWT block for counting CPU cycles.
+  */
+static void dwt_init(void)
+{
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk; /* Enable the DWT block     */
+    DWT->CYCCNT       = 0;                          /* Reset the cycle counter  */
+    DWT->CTRL        |= DWT_CTRL_CYCCNTENA_Msk;     /* Enable the cycle counter */
+}
 
-volatile imu_raw_data_t debug_raw_data;
-volatile imu_logs_t debug_logs;
-volatile uint32_t debug_new_samples;
-
-static volatile int16_t gx;
-static volatile int16_t gy;
-static volatile int16_t gz;
-static volatile int16_t ax;
-static volatile int16_t ay;
-static volatile int16_t az;
-
-static imu_logs_t logs;
-static uint32_t drdy_counter      = 0;
-static uint32_t overrun_counter   = 0;
-static uint32_t dma_cplt_counter  = 0;
-static uint32_t dma_error_counter = 0;
-
-uint32_t start_tick;
-uint8_t count_flag = 0;
-
-/* IRQHandler Callbacks ------------------------------------------------------*/
+/* IRQHandler Callbacks -----------------------*/
+/**
+  * @brief  Handles GPIO external interrupt callbacks.
+  * @param  GPIO_Pin  Pin that triggered the interrupt
+  */
 void HAL_GPIO_EXTI_Callback(const uint16_t GPIO_Pin)
 {
-    /* INT2 data ready interrupt */
+    /* EXTI line 0 (pin PB0) - sensor INT2 data-ready interrupt */
     if (GPIO_Pin == IMU_EXTI_Pin) {
         imu_drdy_irq();
     }
 }
 
+/**
+  * @brief  Handles the SPI TX/RX complete interrupt callbacks.
+  * @param  hspi  Pointer to the SPI handle structure
+  */
 void HAL_SPI_TxRxCpltCallback(const SPI_HandleTypeDef *hspi)
 {
     /* SPI1 DMA transfer complete interrupt */
@@ -97,14 +91,42 @@ void HAL_SPI_TxRxCpltCallback(const SPI_HandleTypeDef *hspi)
     }
 }
 
+/**
+  * @brief  Handles the SPI error interrupt callbacks.
+  * @param  hspi  Pointer to the SPI handle structure
+  */
 void HAL_SPI_ErrorCallback(const SPI_HandleTypeDef *hspi)
 {
     /* SPI1 error interrupt */
     if (hspi->Instance == SPI1) {
-        // todo: handle spi transfer error
-        // todo: imu_dma_err_irq();
+        imu_dma_error_irq(hspi->ErrorCode);
     }
 }
+
+// todo: these variables are temporary for debug purposes
+volatile imu_status_t status;
+volatile uint32_t imu_data_ready_counter = 0;
+
+volatile imu_raw_data_t debug_raw_data;
+volatile imu_data_t debug_data;
+volatile imu_logs_t debug_logs;
+volatile uint32_t debug_new_samples;
+
+volatile float g_x;
+volatile float g_y;
+volatile float g_z;
+volatile float a_x;
+volatile float a_y;
+volatile float a_z;
+volatile uint32_t invalid_dt_counter = 0;
+
+static imu_logs_t logs;
+static uint32_t drdy_counter      = 0;
+static uint32_t overrun_counter   = 0;
+static uint32_t dma_cplt_counter  = 0;
+static uint32_t dma_error_counter = 0;
+
+uint32_t next_tick;
 
 /* USER CODE END 0 */
 
@@ -132,7 +154,7 @@ int main(void)
   SystemClock_Config();
 
   /* USER CODE BEGIN SysInit */
-
+  dwt_init();
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
@@ -140,7 +162,6 @@ int main(void)
   MX_DMA_Init();
   MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
-
     HAL_Delay(50);
     status = imu_init();
     if (status == IMU_OK) {
@@ -149,51 +170,60 @@ int main(void)
         HAL_GPIO_WritePin(LED_BLUE_GPIO_Port, LED_BLUE_Pin, GPIO_PIN_SET);
     }
 
+    // sensor start
     status = imu_start();
-    start_tick = HAL_GetTick();
+
+    next_tick = DWT->CYCCNT;
+    uint32_t log_tick = HAL_GetTick();
 
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-    while (1) {
-    /* USER CODE END WHILE */
+  while (1) {
+      /* USER CODE END WHILE */
 
-    /* USER CODE BEGIN 3 */
-        imu_raw_data_t tmp_raw;
-        if (imu_get_raw_data(&tmp_raw)) {
-            debug_raw_data = tmp_raw;
-            debug_new_samples++;
-        }
-        imu_get_logs(&logs);
+      /* USER CODE BEGIN 3 */
 
-        if (HAL_GetTick() - start_tick > 500) {
-            gx = tmp_raw.gyro[0];
-            gy = tmp_raw.gyro[1];
-            gz = tmp_raw.gyro[2];
-            ax = tmp_raw.accel[0];
-            ay = tmp_raw.accel[1];
-            az = tmp_raw.accel[2];
+      if ((int32_t)(DWT->CYCCNT - next_tick) >= 0) {
+          next_tick += SystemCoreClock / 1000u;
 
-            drdy_counter = logs.drdy_count;
-            overrun_counter = logs.overrun_count;
-            dma_cplt_counter = logs.dma_cplt_count;
-            dma_error_counter = logs.dma_error_count;
+          imu_raw_data_t raw;
+          imu_data_t    data;
 
-            start_tick = HAL_GetTick();
-        }
+          if (imu_get_raw_data(&raw) && imu_get_data(&raw, &data)) {
+              debug_data = data;
+          }
 
-        if (status != IMU_OK) {
-            HAL_GPIO_WritePin(LED_BLUE_GPIO_Port, LED_BLUE_Pin, GPIO_PIN_SET);
+          g_x = debug_data.gyro_dps[0];
+          g_y = debug_data.gyro_dps[1];
+          g_z = debug_data.gyro_dps[2];
+          a_x = debug_data.accel_g[0];
+          a_y = debug_data.accel_g[1];
+          a_z = debug_data.accel_g[2];
 
-            for (int i = 0; i < (int)status; i++) {
-                HAL_GPIO_WritePin(LED_BLUE_GPIO_Port, LED_BLUE_Pin, GPIO_PIN_RESET);
-                HAL_Delay(150);
-                HAL_GPIO_WritePin(LED_BLUE_GPIO_Port, LED_BLUE_Pin, GPIO_PIN_SET);
-                HAL_Delay(150);
-            }
-        }
-    }
+          if (!debug_data.dt_valid) invalid_dt_counter++;
+      }
+
+      if (HAL_GetTick() - log_tick >= 1000) {
+          imu_get_logs(&logs);
+          drdy_counter = logs.drdy_count;
+          overrun_counter = logs.overrun_count;
+          dma_cplt_counter = logs.dma_cplt_count;
+          dma_error_counter = logs.dma_error_count;
+      }
+
+      if (status != IMU_OK) {
+          HAL_GPIO_WritePin(LED_BLUE_GPIO_Port, LED_BLUE_Pin, GPIO_PIN_SET);
+
+          for (int i = 0; i < (int) status; i++) {
+              HAL_GPIO_WritePin(LED_BLUE_GPIO_Port, LED_BLUE_Pin, GPIO_PIN_RESET);
+              HAL_Delay(150);
+              HAL_GPIO_WritePin(LED_BLUE_GPIO_Port, LED_BLUE_Pin, GPIO_PIN_SET);
+              HAL_Delay(150);
+          }
+      }
+  }
   /* USER CODE END 3 */
 }
 

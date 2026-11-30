@@ -35,11 +35,22 @@ typedef enum {
   * @brief  IMU raw data structure.
   */
 typedef struct {
-    int16_t gyro[3];
-    int16_t accel[3];
-    uint32_t timestamp;
-    uint32_t seq_number;
+    int16_t gyro[3];        /* in x, y, z order                             */
+    int16_t accel[3];       /* in x, y, z order                             */
+    uint32_t timestamp;     /* DWT->CYCCNT when data-ready interrupt occurs */
+    uint32_t seq_number;    /* data-ready interrupt number                  */
 } imu_raw_data_t;
+
+/**
+  * @brief  IMU physical values data structure.
+  */
+typedef struct {
+    float gyro_dps[3];      /* [°/s] in x, y, z order */
+    float accel_g[3];       /* [ g ] in x, y, z order */
+    float dt;               /* [ s ]                  */
+    bool dt_valid;
+    uint32_t seq_number;
+} imu_data_t;
 
 /**
   * @brief  SPI data transfer logs.
@@ -49,6 +60,7 @@ typedef struct {
     uint32_t overrun_count;     /* data-ready interrupt when transfer is already running (BUSY state) */
     uint32_t dma_cplt_count;    /* DMA transfer complete interrupts counter                           */
     uint32_t dma_error_count;   /* data transfer failed (return status != HAL_OK)                     */
+    uint32_t dma_last_error;    /* last error code captured in the SPI error interrupt                */
 } imu_logs_t;
 
 /* Exported function prototypes ----------------------------------------------*/
@@ -94,6 +106,12 @@ void imu_drdy_irq(void);
 void imu_dma_cplt_irq(void);
 
 /**
+  * @brief  Handles the SPI error interrupt.
+  * @param  error_code  The SPI instance error code
+  */
+void imu_dma_error_irq(uint32_t error_code);
+
+/**
   * @brief   Gets the new raw data sample from one of the SPI buffers.
   *
   * @param   raw_data  Pointer to the IMU raw data structure
@@ -102,6 +120,17 @@ void imu_dma_cplt_irq(void);
   * @retval  false  There was no new data sample
   */
 bool imu_get_raw_data(imu_raw_data_t *raw_data);
+
+/**
+  * @brief   Converts raw data from sensor into physical values.
+  *
+  * @param   raw_data  Pointer to the IMU raw data structure
+  * @param   data      Pointer to the output data structure
+  *
+  * @retval  true   Data has been converted and stored in data structure
+  * @retval  false  Pointer passed to function is NULL
+  */
+bool imu_get_data(const imu_raw_data_t *raw_data, imu_data_t *data);
 
 /**
   * @brief  Copies current SPI DMA transfer statistics to given structure.
