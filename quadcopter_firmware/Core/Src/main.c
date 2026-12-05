@@ -25,6 +25,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "imu.h"
+#include "imu_calib.h"
 
 /* USER CODE END Includes */
 
@@ -112,6 +113,12 @@ volatile imu_data_t debug_data;
 volatile imu_logs_t debug_logs;
 volatile uint32_t debug_new_samples;
 
+static imu_calib_t calib;
+static imu_calib_status_t calib_status;
+float gyro_bias_x;
+float gyro_bias_y;
+float gyro_bias_z;
+
 volatile float g_x;
 volatile float g_y;
 volatile float g_z;
@@ -173,6 +180,19 @@ int main(void)
     // sensor start
     status = imu_start();
 
+    HAL_Delay(500);
+
+    do {
+        HAL_Delay(500);
+        HAL_GPIO_WritePin(LED_BLUE_GPIO_Port, LED_BLUE_Pin, GPIO_PIN_RESET);
+        calib_status = imu_calibrate_startup(&calib);
+        HAL_GPIO_WritePin(LED_BLUE_GPIO_Port, LED_BLUE_Pin, GPIO_PIN_SET);
+    } while (calib_status != CALIB_OK);
+
+    gyro_bias_x = calib.gyro_bias[0];
+    gyro_bias_y = calib.gyro_bias[1];
+    gyro_bias_z = calib.gyro_bias[2];
+
     next_tick = DWT->CYCCNT;
     uint32_t log_tick = HAL_GetTick();
 
@@ -191,7 +211,7 @@ int main(void)
           imu_raw_data_t raw;
           imu_data_t    data;
 
-          if (imu_get_raw_data(&raw) && imu_get_data(&raw, &data)) {
+          if (imu_get_raw_data(&raw) && imu_get_data(&raw, &data, &calib)) {
               debug_data = data;
           }
 

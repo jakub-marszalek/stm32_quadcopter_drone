@@ -35,7 +35,9 @@ enable_language(C ASM)
 add_executable(${CMAKE_PROJECT_NAME}
         Core/Src/imu.c
         Core/Inc/imu.h
-        Core/Inc/imu_regs.h)
+        Core/Inc/imu_regs.h
+        Core/Src/imu_calib.c
+        Core/Inc/imu_calib.h)
 
 # Add STM32CubeMX generated sources
 add_subdirectory(cmake/stm32cubemx)
