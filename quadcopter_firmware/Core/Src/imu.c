@@ -21,13 +21,11 @@
 #define RW_TIMEOUT_MS       (10)
 #define SW_RESET_TIMEOUT_MS (10)
 
-/* Sensor configuration used by the drone */
+/* Sensor configuration used by the drone (sensitivities are stored in imu.h file) */
 #define IMU_CFG_GYRO_FS       (IMU_CTRL_6_FS_G_2000_DPS)
-#define IMU_CFG_GYRO_SENS     (IMU_FS_G_2000_DPS_SENS)
 #define IMU_CFG_GYRO_ODR      (IMU_ODR_G_1920_HZ)
 #define IMU_CFG_GYRO_OP_MODE  (IMU_OP_MODE_G_HIGH_PERFORMANCE)
 #define IMU_CFG_ACCEL_FS      (IMU_CTRL_8_FS_XL_16_G)
-#define IMU_CFG_ACCEL_SENS    (IMU_FS_XL_16_G_SENS)
 #define IMU_CFG_ACCEL_ODR     (IMU_ODR_XL_1920_HZ)
 #define IMU_CFG_ACCEL_OP_MODE (IMU_OP_MODE_XL_HIGH_PERFORMANCE)
 
@@ -38,6 +36,9 @@
 /* Data samples dt constants */
 #define IMU_DATA_DT_MIN_S (0.0f)        /* dt cannot be less than 0 [s]            */
 #define IMU_DATA_DT_MAX_S (0.005f)      /* dt cannot be larger than this value [s] */
+
+/* Axis mapping - NED (North-East-Down) */
+static const float axis_sign[3] = {1.0f, -1.0f, -1.0f}; /* in X, Y, Z order */
 
 /* Private typedef -----------------------------------------------------------*/
 /**
@@ -524,9 +525,9 @@ bool imu_get_raw_data(imu_raw_data_t *raw_data)
     return new_data_found;
 }
 
-bool imu_get_data(const imu_raw_data_t *raw_data, imu_data_t *data)
+bool imu_get_data(const imu_raw_data_t *raw_data, imu_data_t *data, const imu_calib_t *calib)
 {
-    if (NULL == raw_data || NULL == data) {
+    if (NULL == raw_data || NULL == data || NULL == calib) {
         return false;
     }
 
@@ -545,8 +546,11 @@ bool imu_get_data(const imu_raw_data_t *raw_data, imu_data_t *data)
     have_previous  = true;
 
     for (uint8_t i = 0u; i < 3u; i++) {
-        data->gyro_dps[i] = (float)raw_data->gyro[i]  * IMU_CFG_GYRO_SENS  / 1000.0f;
-        data->accel_g[i]  = (float)raw_data->accel[i] * IMU_CFG_ACCEL_SENS / 1000.0f;
+        const float gyro_bias     = calib->gyro_calibrated == true ? calib->gyro_bias[i] : 0.0f;
+        const float gyro_raw_corr = (float)raw_data->gyro[i] - gyro_bias;
+        data->gyro_dps[i]         = axis_sign[i] * gyro_raw_corr * IMU_CFG_GYRO_SENS  / 1000.0f;
+
+        data->accel_g[i]  = axis_sign[i] * (float)raw_data->accel[i] * IMU_CFG_ACCEL_SENS / 1000.0f;
     }
 
     return true;

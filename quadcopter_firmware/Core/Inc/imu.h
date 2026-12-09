@@ -17,6 +17,12 @@
 /* Includes ------------------------------------------------------------------*/
 #include <stdint.h>
 #include <stdbool.h>
+#include "imu_regs.h"
+#include "imu_calib.h"
+
+/* Defines -------------------------------------------------------------------*/
+#define IMU_CFG_GYRO_SENS  (IMU_FS_G_2000_DPS_SENS)
+#define IMU_CFG_ACCEL_SENS (IMU_FS_XL_16_G_SENS)
 
 /* Exported typedef ----------------------------------------------------------*/
 /**
@@ -45,8 +51,8 @@ typedef struct {
   * @brief  IMU physical values data structure.
   */
 typedef struct {
-    float gyro_dps[3];      /* [°/s] in x, y, z order */
-    float accel_g[3];       /* [ g ] in x, y, z order */
+    float gyro_dps[3];      /* [°/s] in X, Y, Z order */
+    float accel_g[3];       /* [ g ] in X, Y, Z order */
     float dt;               /* [ s ]                  */
     bool dt_valid;
     uint32_t seq_number;
@@ -126,11 +132,12 @@ bool imu_get_raw_data(imu_raw_data_t *raw_data);
   *
   * @param   raw_data  Pointer to the IMU raw data structure
   * @param   data      Pointer to the output data structure
+  * @param   calib     Pointer to the IMU calibration values structure
   *
   * @retval  true   Data has been converted and stored in data structure
   * @retval  false  Pointer passed to function is NULL
   */
-bool imu_get_data(const imu_raw_data_t *raw_data, imu_data_t *data);
+bool imu_get_data(const imu_raw_data_t *raw_data, imu_data_t *data, const imu_calib_t *calib);
 
 /**
   * @brief  Copies current SPI DMA transfer statistics to given structure.

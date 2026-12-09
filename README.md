@@ -4,26 +4,43 @@ This project is a custom quadcopter drone powered by a flight controller based o
 of this project are to design a custom flight controller PCB, develop firmware with a PID control loop, and assemble the 
 complete device.
 
-### Current stage of the project: In Progress (v0.1) ⚙
+> [!WARNING]
+> **Safety & Legal Disclaimer**
+>
+> This project is an experimental UAV/quadcopter prototype developed strictly for educational and portfolio purposes. 
+> It has not undergone formal safety certification, regulatory approval, or compliance testing.
+>
+> High-speed propellers, LiPo batteries, high-current electronics, and experimental flight control firmware carry 
+> inherent risks of severe personal injury, fire, or property damage. Any replication, modification, assembly, or 
+> operation of the hardware or software provided in this repository is undertaken entirely at your own risk.
+>
+> The author provides all materials **"as is"** without any warranties and assumes **no responsibility or liability** 
+> for any injuries, damages, losses, or legal consequences resulting from the use or misuse of this project.
 
-**Done:**
+---
+
+### Current stage of the project - In Progress (v0.1) 🛠️
+
 - [x] Integrate the IMU sensor with the MCU
 - [x] Stream sensor measurements over SPI using DMA triggered by data-ready interrupts
 - [x] Ping-pong buffering that prevents race conditions
 - [x] Data sample timestamps and `dt` calculation for PID controller in future
 - [x] Conversion to physical units
 - [x] Error handling for SPI/DMA failures with logs
+- [x] Initial IMU sensor calibration with status codes
+- [x] NED (North-East-Down) axes mapping
 
 **Next at this stage:**
-- [ ] IMU sensor calibration with arming lock on failure
-- [ ] Digital filters
 - [ ] Attitude estimation with Mahony filter
 - [ ] UART telemetry for data visualization
+- [ ] Digital filters
 
 Currently, the hardware is in the prototyping stage. Circuit covers an MCU and IMU sensor.
 <p align="center">
     <img src="docs/hardware/board_side.jpeg" alt="flight controller prototype v0.1" width="500" height="580"/>
 </p>
+
+---
 
 ## Hardware
 
@@ -59,6 +76,8 @@ Wiring details are shown in the [schematics](docs/hardware/schematics.pdf) and o
 * **Decoupling capacitor** (ceramic 100nF): Placed close to IMU power pins for high-frequency noise filtering
 * **Bulk capacitor** (electrolytic 100uF): Placed on the main power rail to stabilize voltage
 
+---
+
 ## Firmware
 
 The firmware is written in C, and it is based on the STM32 HAL. FreeRTOS is planned for later stages.
@@ -85,6 +104,8 @@ A burst read contains 13 bytes:
 **Note:** At 3 MHz it takes about 35 µs. Currently, the ODR of the sensor is 1920 Hz, so sampling period is about 520 µs.
 Data transfer occupies about 7% of sampling period. ODR may change in future stages since the digital filters are 
 not configured yet.
+
+---
 
 ### IMU configuration (LSM6DSV16X)
 
@@ -139,7 +160,7 @@ Communication between the IMU and the MCU is shown on the diagram below:
                                 imu_get_data()       gyro [dps], accel [g], dt [s]
 ```
 
-### Ping-pong buffering
+#### Ping-pong buffering
 
 To prevent corrupted data samples caused by writing to and reading from the RX buffer at the same time, ping-pong
 buffering is used.
@@ -168,7 +189,22 @@ The buffer state diagram is shown below:
 
 Reading a buffer is done with interrupts briefly disabled (copy of 13 bytes, about 1 µs).
 
-### Sample metadata and timing
+#### Axis convention
+
+The sensor axes are mapped in software to the NED (North-East-Down) convention used by the flight control: X points 
+forward, Y points right and Z points down. The mapping is applied in `imu_get_data()`, when the raw data is converted 
+to physical units. Raw data returned by `imu_get_raw_data()` and the calibration procedure use the sensor's own axes.
+
+| NED axis    | Sensor axis |
+|-------------|-------------|
+| X (forward) | X           |
+| Y (right)   | -Y          |
+| Z (down)    | -Z          |
+
+**Note:** The mapping depends on how the sensor board is mounted on the drone. It has to be updated if the
+board orientation changes.
+
+#### Sample metadata and timing
 
 - **Sequence number**: value of the data-ready counter at the moment the transfer started. A gap in numbering means
   that samples were skipped.
@@ -177,7 +213,48 @@ Reading a buffer is done with interrupts briefly disabled (copy of 13 bytes, abo
 - **dt**: `(timestamp - previous_timestamp) / SystemCoreClock`. Unsigned subtraction stays correct when the 32-bit
   counter wraps. Samples with `dt` outside the allowed range are flagged as invalid.
 
-### Diagnostics
+#### Sensor calibration procedure
+
+The calibration is performed once, at startup, while the device stands still. It is a work in progress: the full
+accelerometer calibration needs the finished frame, so it is not implemented yet. The current procedure has three parts:
+
+1. **Gyroscope bias** - the mean value of each gyroscope axis is calculated and later subtracted from the
+     measurements. If bias exceeds the limit, sensor might be faulty.
+
+2. **Motion detection** - the standard deviation of every gyroscope and accelerometer axis is calculated. If it
+   exceeds the limit, the drone was moved during the calibration and the result is rejected.
+
+3. **Gravity vector check** - the magnitude of the measured acceleration vector at rest should be close to 1 g.
+   A value outside the allowed range indicates a faulty sensor or a wrong configuration.
+
+Samples are collected from the data-ready driven stream described above, so missed samples (gaps in the sequence
+number) and a total calibration time are also monitored. If any check fails, the calibration is not applied and
+the function returns an error code.
+
+**Note**: If the calibration fails, the quadcopter cannot be armed.
+
+##### Calibration status codes
+
+| Code                       | Meaning                                                           |
+|----------------------------|-------------------------------------------------------------------|
+| `CALIB_OK`                 | Calibration succeeded                                             |
+| `CALIB_ERR_NULL`           | NULL pointer passed to the calibration function                   |
+| `CALIB_ERR_TIMEOUT`        | Calibration exceeded the maximum allowed time                     |
+| `CALIB_ERR_MISSED_DATA`    | Too many samples were missed during the calibration               |
+| `CALIB_ERR_NO_DATA`        | Fewer than 2 valid samples were collected                         |
+| `CALIB_ERR_GYRO_STDDEV`    | Gyro standard deviation above the limit (sensor was moved)        |
+| `CALIB_ERR_GYRO_ABS_BIAS`  | Gyro bias outside the allowed range (possible sensor fault)       |
+| `CALIB_ERR_ACCEL_VECTOR`   | Gravity vector magnitude outside the allowed range                |
+| `CALIB_ERR_ACCEL_STDDEV`   | Accel standard deviation above the limit (sensor was moved)       |
+
+#### Diagnostics
 
 The driver counts data-ready events, overruns, DMA completions and DMA/SPI errors (`imu_get_logs()`). It also stores
 the last HAL error code. Counters can be watched live in the debugger.
+
+---
+
+## License
+
+- **Firmware (`quadcopter_firmware/`):** Licensed under the [MIT License](LICENSE).
+- **Hardware & Schematics (`docs/`):** Licensed under the [CERN-OHL-P v2](docs/LICENSE).
