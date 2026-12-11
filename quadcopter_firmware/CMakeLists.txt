@@ -37,7 +37,11 @@ add_executable(${CMAKE_PROJECT_NAME}
         Core/Inc/imu.h
         Core/Inc/imu_regs.h
         Core/Src/imu_calib.c
-        Core/Inc/imu_calib.h)
+        Core/Inc/imu_calib.h
+        Core/Src/mahony.c
+        Core/Inc/mahony.h
+        Core/Src/log_usb.c
+        Core/Inc/log_usb.h)
 
 # Add STM32CubeMX generated sources
 add_subdirectory(cmake/stm32cubemx)
@@ -71,5 +75,8 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
 
     # Add user defined libraries
 )
+
+# Enable float printf (disabled by default) - Uncomment while using USB logging
+target_link_options(${CMAKE_PROJECT_NAME} PRIVATE -Wl,-u,_printf_float)
 
 target_compile_options(${CMAKE_PROJECT_NAME} PRIVATE -Wdouble-promotion -Wall -Wextra)

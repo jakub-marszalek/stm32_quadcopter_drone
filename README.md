@@ -1,8 +1,9 @@
 # STM32 Quadcopter drone
 
-This project is a custom quadcopter drone powered by a flight controller based on **STM32F411CEU6** MCU. The main goals
-of this project are to design a custom flight controller PCB, develop firmware with a PID control loop, and assemble the 
-complete device.
+A custom quadcopter powered by a flight controller based on **STM32F411CEU6** MCU. The main goals of this project are to 
+design a custom flight controller PCB, develop firmware with a PID control loop, and assemble the complete device.
+
+---
 
 > [!WARNING]
 > **Safety & Legal Disclaimer**
@@ -72,19 +73,15 @@ Wiring details are shown in the [schematics](docs/hardware/schematics.pdf) and o
 ```
 
 ### Passive components
-* **Series resistors** (47 Ω): Placed on signal lines to prevent SPI signal ringing
-* **Decoupling capacitor** (ceramic 100nF): Placed close to IMU power pins for high-frequency noise filtering
-* **Bulk capacitor** (electrolytic 100uF): Placed on the main power rail to stabilize voltage
+* **Series resistors** (47 Ω): On the signal lines to prevent SPI signal ringing
+* **Decoupling capacitor** (ceramic 100nF): On the IMU power pins for high-frequency noise filtering
+* **Bulk capacitor** (electrolytic 100uF): On the main power rail to stabilize voltage
 
 ---
 
 ## Firmware
 
 The firmware is written in C, and it is based on the STM32 HAL. FreeRTOS is planned for later stages.
-
-The IMU driver ``imu.c`` is mainly driven by interrupts and DMA, so the CPU never waits for the sensor. 
-Blocking transfers are used only in the initialization functions. All the interrupt handlers operate on integer 
-numbers. Floating point conversion happen only outside the interrupts with hardware FPU (enabled and verified).
 
 ### SPI configuration
 
@@ -191,9 +188,8 @@ Reading a buffer is done with interrupts briefly disabled (copy of 13 bytes, abo
 
 #### Axis convention
 
-The sensor axes are mapped in software to the NED (North-East-Down) convention used by the flight control: X points 
-forward, Y points right and Z points down. The mapping is applied in `imu_get_data()`, when the raw data is converted 
-to physical units. Raw data returned by `imu_get_raw_data()` and the calibration procedure use the sensor's own axes.
+The sensor axes are mapped in software to the NED (North-East-Down) convention used in the flight control. The mapping 
+is applied in `imu_get_data()`, when the raw data is converted to physical units.
 
 | NED axis    | Sensor axis |
 |-------------|-------------|
@@ -215,37 +211,34 @@ board orientation changes.
 
 #### Sensor calibration procedure
 
-The calibration is performed once, at startup, while the device stands still. It is a work in progress: the full
-accelerometer calibration needs the finished frame, so it is not implemented yet. The current procedure has three parts:
+The calibration is performed once, at startup, while the device stands still. It is a work in progress - the full calibration will be implemented in later stages of the project. The current procedure:
 
 1. **Gyroscope bias** - the mean value of each gyroscope axis is calculated and later subtracted from the
-     measurements. If bias exceeds the limit, sensor might be faulty.
+     measurements.
 
 2. **Motion detection** - the standard deviation of every gyroscope and accelerometer axis is calculated. If it
    exceeds the limit, the drone was moved during the calibration and the result is rejected.
 
 3. **Gravity vector check** - the magnitude of the measured acceleration vector at rest should be close to 1 g.
-   A value outside the allowed range indicates a faulty sensor or a wrong configuration.
 
-Samples are collected from the data-ready driven stream described above, so missed samples (gaps in the sequence
-number) and a total calibration time are also monitored. If any check fails, the calibration is not applied and
-the function returns an error code.
+Missed data samples (gaps in the sequence number) and a total calibration time are monitored. If any check fails, the 
+calibration is not applied.
 
 **Note**: If the calibration fails, the quadcopter cannot be armed.
 
 ##### Calibration status codes
 
-| Code                       | Meaning                                                           |
-|----------------------------|-------------------------------------------------------------------|
-| `CALIB_OK`                 | Calibration succeeded                                             |
-| `CALIB_ERR_NULL`           | NULL pointer passed to the calibration function                   |
-| `CALIB_ERR_TIMEOUT`        | Calibration exceeded the maximum allowed time                     |
-| `CALIB_ERR_MISSED_DATA`    | Too many samples were missed during the calibration               |
-| `CALIB_ERR_NO_DATA`        | Fewer than 2 valid samples were collected                         |
-| `CALIB_ERR_GYRO_STDDEV`    | Gyro standard deviation above the limit (sensor was moved)        |
-| `CALIB_ERR_GYRO_ABS_BIAS`  | Gyro bias outside the allowed range (possible sensor fault)       |
-| `CALIB_ERR_ACCEL_VECTOR`   | Gravity vector magnitude outside the allowed range                |
-| `CALIB_ERR_ACCEL_STDDEV`   | Accel standard deviation above the limit (sensor was moved)       |
+| Code                      | Meaning                                                                    |
+|---------------------------|----------------------------------------------------------------------------|
+| `CALIB_OK`                | Calibration succeeded                                                      |
+| `CALIB_ERR_NULL`          | NULL pointer passed to the calibration function                            |
+| `CALIB_ERR_TIMEOUT`       | Calibration exceeded the maximum allowed time                              |
+| `CALIB_ERR_MISSED_DATA`   | Too many samples were missed during the calibration                        |
+| `CALIB_ERR_NO_DATA`       | Fewer than 2 valid samples were collected                                  |
+| `CALIB_ERR_GYRO_STDDEV`   | Gyro standard deviation above the limit (sensor was moved)                 |
+| `CALIB_ERR_GYRO_ABS_BIAS` | Gyro bias outside the allowed range (possible sensor fault)                |
+| `CALIB_ERR_ACCEL_VECTOR`  | Gravity vector magnitude outside the allowed range (possible sensor fault) |
+| `CALIB_ERR_ACCEL_STDDEV`  | Accel standard deviation above the limit (sensor was moved)                |
 
 #### Diagnostics
 

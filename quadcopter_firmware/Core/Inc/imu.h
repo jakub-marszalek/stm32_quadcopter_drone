@@ -142,7 +142,7 @@ bool imu_get_data(const imu_raw_data_t *raw_data, imu_data_t *data, const imu_ca
 /**
   * @brief  Copies current SPI DMA transfer statistics to given structure.
   *
-  * @param  logs  Address of the logs structure
+  * @param  logs  Pointer to the logs structure
   *
   * @note   If the NULL is passed, the call is ignored.
   */
