@@ -1,0 +1,128 @@
+# SPDX-License-Identifier: MIT
+#
+# Copyright (c) 2026 Jakub Marszałek
+#
+# This software is provided "as is", without warranty of any kind.
+# See the LICENSE file for details.
+
+"""Primary Flight Display configuration file"""
+
+
+# Serial port -----------------------------------
+SERIAL_BAUD       = 115200
+SERIAL_BYTE_SIZE  = 8
+SERIAL_PARITY     = "N"
+SERIAL_STOP_BITS  = 1
+SERIAL_R_TIMEOUT  = 0.2
+SERIAL_W_TIMEOUT  = 0.2
+SERIAL_XONXOFF    = False
+SERIAL_RTSCTS     = False
+SERIAL_DSRDTR     = False
+SERIAL_IB_TIMEOUT = None
+SERIAL_EXCLUSIVE  = True
+
+# Display ---------------------------------------
+DISPLAY_WIDTH     = 1280
+DISPLAY_HEIGHT    = 720
+DISPLAY_BG_COLOR  = (0, 0, 0)
+DISPLAY_FRAMERATE = 60
+DISPLAY_TITLE     = "quadcopter pfd" 
+
+# Fonts -----------------------------------------
+FONT_TYPE           = "../fonts/B612Mono-Regular.ttf"
+FONT_HEADER_SIZE    = 30
+FONT_ANGLES_SIZE    = 22
+FONT_HOR_LINES_SIZE = 20
+FONT_COLOR_HEADER   = (2, 255, 0)
+FONT_COLOR_ANGLES   = (255, 255, 255)
+
+# Top section -----------------------------------
+# Top lines
+TOP_LINES        = 6
+TOP_LINE_OFFSET  = DISPLAY_WIDTH // TOP_LINES
+TOP_LINE_START_Y = 5
+TOP_LINE_LEN     = 80
+TOP_LINE_WIDTH   = 2
+TOP_LINE_COLOR   = (255, 255, 255)
+
+# Headers
+HEADERS_Y      = 5
+HEADER_PITCH_X = 910
+HEADER_ROLL_X  = HEADER_PITCH_X - 200
+
+# Angles
+ANGLES_Y      = HEADERS_Y + 40
+ANGLE_PITCH_X = HEADER_PITCH_X + 22
+ANGLE_ROLL_X  = ANGLE_PITCH_X - 215
+
+# Attitude indicator ----------------------------
+AI_RADIUS      = 220 # 220
+AI_SIZE        = AI_RADIUS * 2
+AI_CENTER      = (640, 380)
+AI_CLIP_WIDTH  = int(AI_RADIUS * 1.75)
+AI_CLIP_CENTER = AI_CLIP_WIDTH // 2
+
+# Horizon
+HORIZON_WIDTH          = 1100
+HORIZON_HEIGHT         = 2000
+HORIZON_CENTER         = (HORIZON_WIDTH // 2, HORIZON_HEIGHT // 2)
+HORIZON_LINES_THICK    = 2
+HORIZON_OUTLINE        = 1
+
+# Horizon lines
+HORIZON_LINES_COUNT     = 36
+HORIZON_LINE_NONE       = 0
+HORIZON_LINE_BIG        = 1
+HORIZON_LINE_MID        = 2
+HORIZON_LINE_SML        = 3
+HORIZON_PX_PER_DEG      = 11
+HORIZON_STEP_LINE_THICK = 2
+HORIZON_BIG_STEP_LEN    = 120
+HORIZON_MID_STEP_LEN    = HORIZON_BIG_STEP_LEN // 2
+HORIZON_SML_STEP_LEN    = HORIZON_BIG_STEP_LEN // 4
+HORIZON_NUMBER_OFFSET_X = 25
+HORIZON_NUMBER_OFFSET_Y = FONT_HOR_LINES_SIZE // 2 + 2
+HORIZON_LEFT_NUM_MUL    = 1.85
+
+# Roll scale lines
+AI_ROLL_LINE_LEN        = 17
+AI_ROLL_LINE_THICK      = 3
+AI_ROLL_TRIANGLE_WIDTH  = 25
+AI_ROLL_TRIANGLE_HEIGHT = 18
+AI_ROLL_TRIANGLE_OFFSET = 2
+AI_ROLL_POLY_OFFSET_Y   = 9
+AI_ROLL_POLY_OFFSET_X   = 3
+AI_ROLL_POLY_HEIGHT     = 8
+AI_ROLL_POLY_WIDTH      = 8 
+
+# Horizon colors
+AI_COLOR_SKY           = (7, 150, 255, 255)
+AI_COLOR_GROUND        = (154, 71, 15, 255)
+AI_COLOR_HORIZON_LINES = (255, 255, 255, 255)
+AI_COLOR_HORIZON_OUT   = (0, 0, 0, 255)
+
+# Crosshair
+CROSSHAIR_H_LINE_LEN   = 240
+CROSSHAIR_V_LINE_LEN   = 240
+CROSSHAIR_LINES_THICK  = 3
+CROSSHAIR_SQUARE_SIZE  = 11
+CROSSHAIR_DOT_WIDTH    = 5
+CROSSHAIR_DOT_HEIGHT   = 3
+AI_COLOR_CROSSHAIR_Y   = (249, 250, 9, 255)
+AI_COLOR_CROSSHAIR_G   = (2, 255, 0, 255)
+AI_COLOR_CROSSHAIR_OUT = (0, 0, 0, 255)
+
+# Wings
+WING_WIDTH     = 85
+WING_DROP      = 35
+WING_OUTLINE   = 3
+WING_THICKNESS = 13
+WINGS_X_OFFSET = 183
+WINGS_Y_OFFSET = 8
+WING_L_X       = AI_CENTER[0] - WINGS_X_OFFSET
+WING_R_X       = AI_CENTER[0] + WINGS_X_OFFSET - 2
+WINGS_Y        = AI_CENTER[1] - WINGS_Y_OFFSET
+
+# Masking universal colors ----------------------
+COLOR_RGBA_WHITE  = (255, 255, 255, 255)
+COLOR_RGBA_TRANSP = (0, 0, 0, 0)

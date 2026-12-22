@@ -22,12 +22,20 @@
 #define USB_LOG_QUEUE_SIZE (64u)
 
 /* Private variables ---------------------------------------------------------*/
+#if (LOG_USB_MODE == LOG_USB_MODE_MAHONY)
 static usb_mahony_log_t usb_queue[USB_LOG_QUEUE_SIZE];
+#endif
+
+#if (LOG_USB_MODE == LOG_USB_MODE_PFD)
+static usb_pfd_log_t usb_queue[USB_LOG_QUEUE_SIZE];
+#endif
+
 static volatile uint32_t head    = 0u;
 static volatile uint32_t tail    = 0u;
 static volatile uint32_t dropped = 0u;
 
 /* Public functions ----------------------------------------------------------*/
+#if (LOG_USB_MODE == LOG_USB_MODE_MAHONY)
 void usb_mahony_log_push(const usb_mahony_log_t *log)
 {
     if (NULL == log) {
@@ -70,4 +78,49 @@ void usb_mahony_log_flush(void)
         tail = (tail + 1u) & (USB_LOG_QUEUE_SIZE - 1u);
     }
 }
+#endif
+
+#if (LOG_USB_MODE == LOG_USB_MODE_PFD)
+void usb_pfd_log_push(const usb_pfd_log_t *log)
+{
+    if (NULL == log) {
+        return;
+    }
+
+    const uint32_t next = (head + 1u) & (USB_LOG_QUEUE_SIZE - 1u);
+    if (next == tail) {
+        dropped++;
+        return;
+    }
+
+    usb_queue[head] = *log;
+    head = next;
+}
+
+void usb_pfd_log_flush(void)
+{
+    static char buf[32];
+    if (tail == head) {
+        return;
+    }
+
+    const usb_pfd_log_t *log = &usb_queue[tail];
+    const int n = snprintf(
+        buf,
+        sizeof(buf),
+        "%.5f,%.5f\r\n",
+        (double)log->roll, (double)log->pitch
+    );
+
+    if (n <= 0 || n >= (int)sizeof(buf)) {
+        tail = (tail + 1u) & (USB_LOG_QUEUE_SIZE - 1u);
+        return;
+    }
+
+    if (CDC_Transmit_FS((uint8_t *)buf, (uint16_t)n) == USBD_OK) {
+        tail = (tail + 1u) & (USB_LOG_QUEUE_SIZE - 1u);
+    }
+}
+#endif
+
 #endif

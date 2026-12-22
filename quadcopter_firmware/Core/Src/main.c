@@ -124,6 +124,8 @@ static mahony_status_t mahony_status;
 static float roll;
 static float pitch;
 
+static usb_pfd_log_t pfd_log;
+
 static float gx;
 static float gy;
 static float gz;
@@ -199,6 +201,7 @@ int main(void)
     mahony_status = mahony_init(&debug_mahony);
 
     next_tick = DWT->CYCCNT;
+    uint32_t pfd_tick = HAL_GetTick();
     uint32_t log_tick = HAL_GetTick();
 
   /* USER CODE END 2 */
@@ -235,6 +238,9 @@ int main(void)
           mahony_status = mahony_update(&debug_mahony, &data);
           if (mahony_status == MAHONY_OK) {
               mahony_get_roll_pitch(&debug_mahony, &roll, &pitch);
+              pfd_log.roll = roll;
+              pfd_log.pitch = pitch;
+
               usb_mahony_log_t log;
 
               log.dt = dt;
@@ -251,7 +257,13 @@ int main(void)
           }
       }
 
-      usb_mahony_log_flush();   
+      if (HAL_GetTick() - pfd_tick >= 20u) {
+          pfd_tick = HAL_GetTick();
+          usb_pfd_log_push(&pfd_log);
+      }
+
+      usb_mahony_log_flush();
+      usb_pfd_log_flush();
 
       if (HAL_GetTick() - log_tick >= 1000) {
           imu_get_logs(&logs);

@@ -20,8 +20,10 @@
 #define LOG_USB_MODE_PFD      (2u)  /* Euler angles telemetry for attitude visualization   */
 
 #ifndef LOG_USB_MODE
-#define LOG_USB_MODE          LOG_USB_MODE_MAHONY  /* Currently active mode */
+#define LOG_USB_MODE          LOG_USB_MODE_DISABLED  /* Currently active mode */
 #endif
+
+#define LOG_USB_UNUSED __attribute__((unused))
 
 /* Exported typedef ----------------------------------------------------------*/
 /**
@@ -34,30 +36,45 @@ typedef struct {
     float roll, pitch;    /* [°]   - MCU filter output (verification reference) */
 } usb_mahony_log_t;
 
-#if (LOG_USB_MODE == LOG_USB_MODE_DISABLED)
-static inline void usb_mahony_log_push(const usb_mahony_log_t *log)
-{
-    (void)log;
-}
-
-static inline void usb_mahony_log_flush(void)
-{
-}
-#else
-
-    #if (LOG_USB_MODE == LOG_USB_MODE_MAHONY)
-/* Exported function prototypes ----------------------------------------------*/
 /**
-  * @brief  Pushes the usb log structure into the queue.
+  * @brief  Estimated attitude Euler angles in degrees.
+  */
+typedef struct {
+    float roll;
+    float pitch;
+} usb_pfd_log_t;
+
+/* Exported function prototypes ----------------------------------------------*/
+#if (LOG_USB_MODE == LOG_USB_MODE_MAHONY)
+/**
+  * @brief  Pushes the USB Mahony filter log structure into the queue.
   * @param  log  Pointer to the log structure.
   */
 void usb_mahony_log_push(const usb_mahony_log_t *log);
 
 /**
-  * @brief  Sends the queue contents to it's destination.
+  * @brief  Sends the queue contents to its destination.
   */
 void usb_mahony_log_flush(void);
-    #endif
-
+#else
+static LOG_USB_UNUSED void usb_mahony_log_push(const usb_mahony_log_t *log) { (void)log; }
+static LOG_USB_UNUSED void usb_mahony_log_flush(void) {}
 #endif
+
+#if (LOG_USB_MODE == LOG_USB_MODE_PFD)
+/**
+  * @brief  Pushes the USB PFD log structure into the queue.
+  * @param  log  Pointer to the log structure.
+  */
+void usb_pfd_log_push(const usb_pfd_log_t *log);
+
+/**
+  * @brief  Sends the queue contents to its destination.
+  */
+void usb_pfd_log_flush(void);
+#else
+static LOG_USB_UNUSED void usb_pfd_log_push(const usb_pfd_log_t *log) { (void)log; }
+static LOG_USB_UNUSED void usb_pfd_log_flush(void) {}
+#endif
+
 #endif //LOG_USB_H
