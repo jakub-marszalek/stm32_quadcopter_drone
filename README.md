@@ -1,8 +1,9 @@
 # STM32 Quadcopter drone
 
-This project is a custom quadcopter drone powered by a flight controller based on **STM32F411CEU6** MCU. The main goals
-of this project are to design a custom flight controller PCB, develop firmware with a PID control loop, and assemble the 
-complete device.
+A custom quadcopter powered by a flight controller based on **STM32F411CEU6** MCU. The main goals of this project are to 
+design a custom flight controller PCB, develop firmware with a PID control loop, and assemble the complete device.
+
+---
 
 > [!WARNING]
 > **Safety & Legal Disclaimer**
@@ -19,47 +20,102 @@ complete device.
 
 ---
 
-### Current stage of the project - In Progress (v0.1) 🛠️
+### Current stage of development
 
+**In Progress (v0.2) 🛠️**
+
+Done in the previous stage (v0.1):
 - [x] Integrate the IMU sensor with the MCU
-- [x] Stream sensor measurements over SPI using DMA triggered by data-ready interrupts
+- [x] IMU data transmission over SPI using DMA triggered by data-ready interrupts
 - [x] Ping-pong buffering that prevents race conditions
-- [x] Data sample timestamps and `dt` calculation for PID controller in future
-- [x] Conversion to physical units
-- [x] Error handling for SPI/DMA failures with logs
-- [x] Initial IMU sensor calibration with status codes
-- [x] NED (North-East-Down) axes mapping
+- [x] Conversion to physical units, NED axes mapping, initial IMU calibration 
+- [x] Attitude estimation with Mahony filter
+- [x] UART telemetry and data visualization
 
-**Next at this stage:**
-- [ ] Attitude estimation with Mahony filter
-- [ ] UART telemetry for data visualization
-- [ ] Digital filters
+Next at current stage (v0.2):
+- [ ] Integrate the radio receiver with the MCU
+- [ ] Establish connection between radio receiver and transmitter
+- [ ] Parse and verify CRSF frames
+- [ ] Read RC channel inputs from the transmitter
 
-Currently, the hardware is in the prototyping stage. Circuit covers an MCU and IMU sensor.
-<p align="center">
-    <img src="docs/hardware/board_side.jpeg" alt="flight controller prototype v0.1" width="500" height="580"/>
-</p>
+Currently, the hardware is in the prototyping stage and the Mahony filter is already working.
+
+<div align="center">
+    <table>
+        <tr>
+            <td align="center" valign="top">
+                <img src="docs/hardware/board_side.jpeg" alt="flight controller prototype v0.1 - side" width="260"/>
+            </td>
+            <td align="center" valign="top">
+                <img src="docs/hardware/board_top.jpeg" alt="flight controller prototype v0.1 - top" width="260"/>
+            </td>
+            <td align="center" valign="top">
+                <img src="docs/hardware/board_bottom.jpeg" alt="flight controller prototype v0.1 - bottom" width="260"/>
+            </td>
+        </tr>
+        <tr>
+            <td colspan="3" align="center" valign="top">
+                <img src="docs/tools/pfd.gif" alt="Primary Flight Display gif" width="650"/>
+            </td>
+        </tr>
+    </table>
+</div>
+
+## List of contents
+- [Overview](#stm32-quadcopter-drone)
+- [Current stage of development](#current-stage-of-development)
+- [Hardware and assembly](#hardware-and-assembly)
+  - [Components](#components) 
+  - [Pinout and wiring](#pinout-and-wiring)
+- [Firmware](#firmware)
+  - [SPI configuration](#spi-configuration)
+  - [IMU configuration](#imu-configuration-lsm6dsv16x)
+    - [IMU to MCU communication](#imu-to-mcu-communication)
+    - [Ping-pong buffering](#ping-pong-buffering)
+    - [IMU calibration](#imu-calibration)
+    - [Axes convention](#axes-convention)
+    - [Timing and diagnostics](#timing-and-diagnostics)
+  - [Mahony filter](#mahony-filter)
+  - [Data logging and additional tools](#data-logging-and-additional-tools)
+- [License](#license)
+
+## Hardware and assembly
+
+This section covers the current hardware prototype, including components, pinout, and wiring.
+
+### Components
+
+Electronics:
+
+| Component     | Part                                                    | Qty |
+|---------------|---------------------------------------------------------|-----|
+| MCU           | STM32F411CEU6 (WeAct BlackPill, ARM Cortex M4, 96 MHz)  | 1   |
+| IMU           | STMicroelectronics LSM6DSV16X (SparkFun breakout board) | 1   |
+| Circuit board | Perfboard prototype (v0.1)                              | 1   |
+
+Passive components:
+
+| Component            | Value                 | Placement        | Role                            | Qty |
+|----------------------|-----------------------|------------------|---------------------------------|-----|
+| Series resistors     | 47 Ω                  | SPI lines        | Prevent singal ringing          | 4   |
+| Decoupling capacitor | 100 nF (ceramic)      | IMU power pins   | Filter the high-frequency noise | 1   |
+| Bulk capacitor       | 100 µF (electrolytic) | 3.3 V power rail | Stabilize voltage               | 1   |
 
 ---
 
-## Hardware
+### Pinout and wiring
 
-* **MCU:** STM32F411CEU6 (WeAct BlackPill, ARM Cortex M4, 96 MHz)
-* **IMU:** STMicroelectronics LSM6DSV16X (SparkFun breakout board)
-* **Prototyping:** Perfboard prototype (v0.1)
-
-### Pinout & wiring
-| Signal    | MCU      | IMU          | Note                             |
-|-----------|----------|--------------|----------------------------------|
-| SPI1_MOSI | ``PA7 `` | ``SDA/PICO`` | SPI1 data to sensor              |
-| SPI1_MISO | ``PA6``  | ``POCI``     | SPI1 data from sensor            |
-| SPI1_SCK  | ``PA5``  | ``SCL/SCLK`` | SPI1 clock                       |
-| IMU_CS    | ``PA4``  | ``CS``       | Chip select (GPIO output)        |
-| IMU_EXTI  | ``PB0``  | ``INT2``     | Data-ready interrupt (``EXTI0``) |
+| Line      | MCU    | IMU        | Signal                         |
+|-----------|--------|------------|--------------------------------|
+| SPI1_MOSI | `PA7 ` | `SDA/PICO` | SPI1 data to sensor            |
+| SPI1_MISO | `PA6`  | `POCI`     | SPI1 data from sensor          |
+| SPI1_SCK  | `PA5`  | `SCL/SCLK` | SPI1 clock                     |
+| IMU_CS    | `PA4`  | `CS`       | Chip select (GPIO output)      |
+| IMU_EXTI  | `PB0`  | `INT2`     | Data-ready interrupt (`EXTI0`) |
 
 Wiring details are shown in the [schematics](docs/hardware/schematics.pdf) and on the [bottom view](docs/hardware/board_bottom.jpeg) of the board.
+The block diagram below shows the signal connections:
 
-### Block diagram
 ```
 +------------------+                      +-------------------+
 |                  |  MOSI  PA7  ------>  | SDA / PICO        |
@@ -71,22 +127,15 @@ Wiring details are shown in the [schematics](docs/hardware/schematics.pdf) and o
                                           +-------------------+
 ```
 
-### Passive components
-* **Series resistors** (47 Ω): Placed on signal lines to prevent SPI signal ringing
-* **Decoupling capacitor** (ceramic 100nF): Placed close to IMU power pins for high-frequency noise filtering
-* **Bulk capacitor** (electrolytic 100uF): Placed on the main power rail to stabilize voltage
-
----
-
 ## Firmware
 
-The firmware is written in C, and it is based on the STM32 HAL. FreeRTOS is planned for later stages.
-
-The IMU driver ``imu.c`` is mainly driven by interrupts and DMA, so the CPU never waits for the sensor. 
-Blocking transfers are used only in the initialization functions. All the interrupt handlers operate on integer 
-numbers. Floating point conversion happen only outside the interrupts with hardware FPU (enabled and verified).
+The firmware is written in C, and it is based on the STM32 HAL with peripheral initialization generated in STM32CubeMX.
+FreeRTOS and a task-based structure is planned for later stages.
 
 ### SPI configuration
+
+At this stage of the project, the only device connected over SPI is the [IMU](#imu-configuration-lsm6dsv16x). Additional 
+sensors are expected to use I2C in the future.
 
 | Parameter     | Value                                                              |
 |---------------|--------------------------------------------------------------------|
@@ -97,7 +146,7 @@ numbers. Floating point conversion happen only outside the interrupts with hardw
 | Chip select   | Software, GPIO `PA4` (active low)                                  |
 | Data transfer | DMA TX + RX, started by data-ready interrupt, completion interrupt |
 
-A burst read contains 13 bytes: 
+A burst read from IMU contains 13 bytes: 
 - 1 address byte (`OUTX_L_G`) 
 - 12 data bytes.
 
@@ -116,6 +165,8 @@ not configured yet.
 | Sensitivity              | 70 mdps/LSB           | 0.488 mg/LSB           |
 | Operating mode           | High-performance      | High-performance       |
 
+**Note:** The output data rate may still change since the digital filters are not configured yet.
+
 Common settings:
 - Software reset on init, `WHO_AM_I` register check
 - `I2C` and `I3C` interfaces disabled
@@ -125,9 +176,9 @@ Common settings:
 - Data-ready interrupt in pulsed mode, masked until the digital filters settle
 
 Every configuration register is read back and verified after writing. The sensor starts producing data after the 
-`imu_start()`, which is called after an initialization.
+`imu_start()`, which is called after an initialization - `imu_init()`.
 
-**Note:** The output data rate may still change since the digital filters are not configured yet.
+---
 
 #### IMU to MCU communication
 
@@ -160,6 +211,8 @@ Communication between the IMU and the MCU is shown on the diagram below:
                                 imu_get_data()       gyro [dps], accel [g], dt [s]
 ```
 
+---
+
 #### Ping-pong buffering
 
 To prevent corrupted data samples caused by writing to and reading from the RX buffer at the same time, ping-pong
@@ -173,7 +226,9 @@ The main loop reads only from a buffer that is in `READY` state, so DMA and the 
 simultaneously. Once the data is read by application, the buffer returns to the `FREE` state.
 
 At most one buffer is in `READY` state. A newer data sample replaces the older one that was not read, so the application
-always goes with the latest data.
+always goes with the latest data. 
+
+**Note:** Reading a buffer is done with interrupts briefly disabled (copy of 13 bytes, about 1 µs).
 
 The buffer state diagram is shown below:
 
@@ -187,72 +242,102 @@ The buffer state diagram is shown below:
      +--------------------------------------------------+
 ```
 
-Reading a buffer is done with interrupts briefly disabled (copy of 13 bytes, about 1 µs).
+---
 
-#### Axis convention
+#### IMU calibration
 
-The sensor axes are mapped in software to the NED (North-East-Down) convention used by the flight control: X points 
-forward, Y points right and Z points down. The mapping is applied in `imu_get_data()`, when the raw data is converted 
-to physical units. Raw data returned by `imu_get_raw_data()` and the calibration procedure use the sensor's own axes.
+The calibration is performed once, at startup, while the device stands still (work in progress, the full calibration is
+planned for later stages). The current procedure is shown below:
+
+1. **Gyroscope bias** - the mean value of each gyroscope axis is calculated and later subtracted from the measurements.
+2. **Motion detection** - checks gyro and accel standard deviation to reject calibration if the drone was moved.
+3. **Gravity vector check** - verifies that the acceleration vector magnitude at rest is close to `1g`.
+
+Data sample gaps and total calibration time are monitored. If any check fails, the calibration is not applied and the drone
+**CANNOT BE ARMED**. Calibration status codes are documented in [`imu_calib.h`](quadcopter_firmware/Core/Inc/imu_calib.h).
+
+---
+
+#### Axes convention
+
+The sensor axes are mapped in software to the NED (North-East-Down) convention. The mapping is applied in `imu_get_data()`, 
+when the raw data is converted to physical units.
 
 | NED axis    | Sensor axis |
 |-------------|-------------|
-| X (forward) | X           |
+| X (forward) |  X          |
 | Y (right)   | -Y          |
 | Z (down)    | -Z          |
 
-**Note:** The mapping depends on how the sensor board is mounted on the drone. It has to be updated if the
-board orientation changes.
-
-#### Sample metadata and timing
-
-- **Sequence number**: value of the data-ready counter at the moment the transfer started. A gap in numbering means
-  that samples were skipped.
-- **Timestamp**: `DWT->CYCCNT` captured at entry to the data-ready interrupt. Describes the moment of the
-  measurement, not the end of the SPI DMA transfer.
-- **dt**: `(timestamp - previous_timestamp) / SystemCoreClock`. Unsigned subtraction stays correct when the 32-bit
-  counter wraps. Samples with `dt` outside the allowed range are flagged as invalid.
-
-#### Sensor calibration procedure
-
-The calibration is performed once, at startup, while the device stands still. It is a work in progress: the full
-accelerometer calibration needs the finished frame, so it is not implemented yet. The current procedure has three parts:
-
-1. **Gyroscope bias** - the mean value of each gyroscope axis is calculated and later subtracted from the
-     measurements. If bias exceeds the limit, sensor might be faulty.
-
-2. **Motion detection** - the standard deviation of every gyroscope and accelerometer axis is calculated. If it
-   exceeds the limit, the drone was moved during the calibration and the result is rejected.
-
-3. **Gravity vector check** - the magnitude of the measured acceleration vector at rest should be close to 1 g.
-   A value outside the allowed range indicates a faulty sensor or a wrong configuration.
-
-Samples are collected from the data-ready driven stream described above, so missed samples (gaps in the sequence
-number) and a total calibration time are also monitored. If any check fails, the calibration is not applied and
-the function returns an error code.
-
-**Note**: If the calibration fails, the quadcopter cannot be armed.
-
-##### Calibration status codes
-
-| Code                       | Meaning                                                           |
-|----------------------------|-------------------------------------------------------------------|
-| `CALIB_OK`                 | Calibration succeeded                                             |
-| `CALIB_ERR_NULL`           | NULL pointer passed to the calibration function                   |
-| `CALIB_ERR_TIMEOUT`        | Calibration exceeded the maximum allowed time                     |
-| `CALIB_ERR_MISSED_DATA`    | Too many samples were missed during the calibration               |
-| `CALIB_ERR_NO_DATA`        | Fewer than 2 valid samples were collected                         |
-| `CALIB_ERR_GYRO_STDDEV`    | Gyro standard deviation above the limit (sensor was moved)        |
-| `CALIB_ERR_GYRO_ABS_BIAS`  | Gyro bias outside the allowed range (possible sensor fault)       |
-| `CALIB_ERR_ACCEL_VECTOR`   | Gravity vector magnitude outside the allowed range                |
-| `CALIB_ERR_ACCEL_STDDEV`   | Accel standard deviation above the limit (sensor was moved)       |
-
-#### Diagnostics
-
-The driver counts data-ready events, overruns, DMA completions and DMA/SPI errors (`imu_get_logs()`). It also stores
-the last HAL error code. Counters can be watched live in the debugger.
+**Note:** The mapping depends on how the sensor board is mounted on the drone. To match this convention, the X axis arrow
+on the breakout PCB should point forward. See the [top of the prototype board](docs/hardware/board_top.jpeg).
 
 ---
+
+#### Timing and diagnostics
+
+Each data sample includes:
+  - Sequence number
+  - `DWT->CYCCNT` timestamp marking measurement time
+  - Validated time delta `dt`
+
+The driver also reports counters for data-ready events, overruns, DMA completions, SPI/DMA errors, and the last HAL 
+status via `imu_get_logs()` (inspectable live in the debugger).
+
+## Mahony filter
+
+A Mahony filter algorithm has been implemented in the quadcopter firmware to estimate its attitude by fusing gyro and 
+accelerometer data with quaternions in the NED convention.
+
+**Reason behind choosing Mahony filter:**
+It was chosen for sensor fusion due to its use of quaternions which prevent gimbal lock phenomenon. A Mahony filter has
+relatively low CPU overhead and the more complex filter like Kalman's was not needed to stabilize the drone.
+
+The filter uses data in physical units from `imu_get_data()` and a validated time delta (`dt`) to update the attitude 
+quaternion which is kept in the `mahony.c` across the runtime. Time delta must be valid, otherwise the quaternion update 
+is skipped.
+
+Roll and pitch Euler angles are computed on the MCU for telemetry and visualization. Yaw is intentionally omitted as
+there is no magnetometer yet. Current filter gains (`MAHONY_KP` and `MAHONY_KI`) are temporary because motor vibrations 
+are not present at this stage. Full filter tuning is planned for the later stages of the project. See the Mahony tuning
+tool in [tools/README.md](tools/README.md).
+
+**Mahony filter block diagram:**
+```
+   +---------------+            +-------------+                 +-------------+
+   | Accelerometer |  a         |    Error    |                 |  Predicted  |
+   |               | ---------> | Calculation | <---------------|  Direction  |
+   +---------------+            +-------------+                 +-------------+
+                                       | e                             ^
+                                       v                               |
+                                +-------------+                        |
+                                |     PI      | with anti-windup       |
+                                | Controller  |                        |
+                                +-------------+                        |
+                                       |                               |
+                                       | correction                    |
+                                       v                               |
+   +---------------+   w             +---+                             |
+   |   Gyroscope   | --------------->| + |                             |
+   +---------------+                 +---+                             |
+                                       | w_corrected                   |
+                                       v                               |
+                                +-------------+                        |            +----------------+
+                                | Quaternion  |               q        |            |     Final      |
+                                | Integration | -----------------------+----------->| Orientation q  |    
+                                +-------------+                                     +----------------+                                                              
+```
+
+Source that helped me to understand the topic: 
+[Mahony Filter - itohi](https://itohi.com/snippets/filters/sensor-fusion-mahony/)
+
+## Data logging and additional tools
+
+USB CDC logging functions are already integrated into the firmware and controlled by the `LOG_USB_MODE` constant in 
+[`log_usb.h`](quadcopter_firmware/Core/Inc/log_usb.h). These functions provide the ability to visualize data in real-time,
+and save it to a CSV file.
+
+For modes description and usage instructions, see the [`tools/README.md`](tools/README.md) file.
 
 ## License
 

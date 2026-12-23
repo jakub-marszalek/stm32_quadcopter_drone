@@ -41,6 +41,7 @@ typedef struct {
     bool gyro_calibrated;   /* True if gyro calibration succeeded             */
 } imu_calib_t;
 
+/* Exported function prototypes ----------------------------------------------*/
 /**
   * @brief   Performs the initial IMU calibration procedure. Includes gyro bias, acceleration gravity vector magnitude
   *          and standard deviations check for both gyro and accel measurements.

@@ -20,12 +20,15 @@
 #include "main.h"
 #include "dma.h"
 #include "spi.h"
+#include "usb_device.h"
 #include "gpio.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "imu.h"
 #include "imu_calib.h"
+#include "mahony.h"
+#include "log_usb.h"
 
 /* USER CODE END Includes */
 
@@ -84,7 +87,7 @@ void HAL_GPIO_EXTI_Callback(const uint16_t GPIO_Pin)
   * @brief  Handles the SPI TX/RX complete interrupt callbacks.
   * @param  hspi  Pointer to the SPI handle structure
   */
-void HAL_SPI_TxRxCpltCallback(const SPI_HandleTypeDef *hspi)
+void HAL_SPI_TxRxCpltCallback(SPI_HandleTypeDef *hspi)
 {
     /* SPI1 DMA transfer complete interrupt */
     if (hspi->Instance == SPI1) {
@@ -96,7 +99,7 @@ void HAL_SPI_TxRxCpltCallback(const SPI_HandleTypeDef *hspi)
   * @brief  Handles the SPI error interrupt callbacks.
   * @param  hspi  Pointer to the SPI handle structure
   */
-void HAL_SPI_ErrorCallback(const SPI_HandleTypeDef *hspi)
+void HAL_SPI_ErrorCallback(SPI_HandleTypeDef *hspi)
 {
     /* SPI1 error interrupt */
     if (hspi->Instance == SPI1) {
@@ -104,34 +107,39 @@ void HAL_SPI_ErrorCallback(const SPI_HandleTypeDef *hspi)
     }
 }
 
+
 // todo: these variables are temporary for debug purposes
 volatile imu_status_t status;
 volatile uint32_t imu_data_ready_counter = 0;
 
 volatile imu_raw_data_t debug_raw_data;
 volatile imu_data_t debug_data;
-volatile imu_logs_t debug_logs;
 volatile uint32_t debug_new_samples;
 
 static imu_calib_t calib;
 static imu_calib_status_t calib_status;
-float gyro_bias_x;
-float gyro_bias_y;
-float gyro_bias_z;
 
-volatile float g_x;
-volatile float g_y;
-volatile float g_z;
-volatile float a_x;
-volatile float a_y;
-volatile float a_z;
-volatile uint32_t invalid_dt_counter = 0;
+static mahony_t debug_mahony;
+static mahony_status_t mahony_status;
+static float roll;
+static float pitch;
 
+static usb_pfd_log_t pfd_log;
+
+static float gx;
+static float gy;
+static float gz;
+static float ax;
+static float ay;
+static float az;
+
+// todo: temp debug logs
 static imu_logs_t logs;
 static uint32_t drdy_counter      = 0;
 static uint32_t overrun_counter   = 0;
 static uint32_t dma_cplt_counter  = 0;
 static uint32_t dma_error_counter = 0;
+volatile uint32_t invalid_dt_counter = 0;
 
 uint32_t next_tick;
 
@@ -168,6 +176,7 @@ int main(void)
   MX_GPIO_Init();
   MX_DMA_Init();
   MX_SPI1_Init();
+  MX_USB_DEVICE_Init();
   /* USER CODE BEGIN 2 */
     HAL_Delay(50);
     status = imu_init();
@@ -189,11 +198,10 @@ int main(void)
         HAL_GPIO_WritePin(LED_BLUE_GPIO_Port, LED_BLUE_Pin, GPIO_PIN_SET);
     } while (calib_status != CALIB_OK);
 
-    gyro_bias_x = calib.gyro_bias[0];
-    gyro_bias_y = calib.gyro_bias[1];
-    gyro_bias_z = calib.gyro_bias[2];
+    mahony_status = mahony_init(&debug_mahony);
 
     next_tick = DWT->CYCCNT;
+    uint32_t pfd_tick = HAL_GetTick();
     uint32_t log_tick = HAL_GetTick();
 
   /* USER CODE END 2 */
@@ -201,9 +209,9 @@ int main(void)
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1) {
-      /* USER CODE END WHILE */
+    /* USER CODE END WHILE */
 
-      /* USER CODE BEGIN 3 */
+    /* USER CODE BEGIN 3 */
 
       if ((int32_t)(DWT->CYCCNT - next_tick) >= 0) {
           next_tick += SystemCoreClock / 1000u;
@@ -215,15 +223,47 @@ int main(void)
               debug_data = data;
           }
 
-          g_x = debug_data.gyro_dps[0];
-          g_y = debug_data.gyro_dps[1];
-          g_z = debug_data.gyro_dps[2];
-          a_x = debug_data.accel_g[0];
-          a_y = debug_data.accel_g[1];
-          a_z = debug_data.accel_g[2];
+          if (!debug_data.dt_valid) {
+              invalid_dt_counter++;
+          }
 
-          if (!debug_data.dt_valid) invalid_dt_counter++;
+          float dt = data.dt;
+          gx = data.gyro_dps[0];
+          gy = data.gyro_dps[1];
+          gz = data.gyro_dps[2];
+          ax = data.accel_g[0];
+          ay = data.accel_g[1];
+          az = data.accel_g[2];
+
+          mahony_status = mahony_update(&debug_mahony, &data);
+          if (mahony_status == MAHONY_OK) {
+              mahony_get_roll_pitch(&debug_mahony, &roll, &pitch);
+              pfd_log.roll = roll;
+              pfd_log.pitch = pitch;
+
+              usb_mahony_log_t log;
+
+              log.dt = dt;
+              log.gyro_dps[0] = gx;
+              log.gyro_dps[1] = gy;
+              log.gyro_dps[2] = gz;
+              log.accel_g[0] = ax;
+              log.accel_g[1] = ay;
+              log.accel_g[2] = az;
+              log.roll = roll;
+              log.pitch = pitch;
+
+              usb_mahony_log_push(&log);
+          }
       }
+
+      if (HAL_GetTick() - pfd_tick >= 20u) {
+          pfd_tick = HAL_GetTick();
+          usb_pfd_log_push(&pfd_log);
+      }
+
+      usb_mahony_log_flush();
+      usb_pfd_log_flush();
 
       if (HAL_GetTick() - log_tick >= 1000) {
           imu_get_logs(&logs);
