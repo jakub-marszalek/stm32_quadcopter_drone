@@ -51,7 +51,7 @@ mahony_status_t mahony_init(mahony_t *mahony)
         return MAHONY_ERR_NULL;
     }
 
-    /* initialize the quanternion */
+    /* initialize the quaternion */
     mahony->q[0] = 1.0f;
     mahony->q[1] = 0.0f;
     mahony->q[2] = 0.0f;
